@@ -1,0 +1,9 @@
+{
+  "name": "hexnet",
+  "description": "The agents hexnet-design-architect (standing architect across leads and repositories) and hexnet-reviewer (read-only review returning fenced JSON), and the hexnet-reviewing skill that renders a review as an XHTML report.",
+  "author": {
+    "name": "randlee"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/randlee/hexnet"
+}

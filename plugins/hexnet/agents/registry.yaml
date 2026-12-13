@@ -1,0 +1,12 @@
+agents:
+  hexnet-design-architect:
+    path: plugins/hexnet/agents/hexnet-design-architect.md
+    template: plugins/hexnet/agents/hexnet-design-architect.md.j2
+  hexnet-reviewer:
+    path: plugins/hexnet/agents/hexnet-reviewer.md
+    template: plugins/hexnet/agents/hexnet-reviewer.md.j2
+
+skills:
+  hexnet-reviewing:
+    depends_on:
+      hexnet-reviewer: "0.1.0"
