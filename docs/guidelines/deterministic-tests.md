@@ -1,8 +1,8 @@
 # Deterministic tests: the flaky-test ban and how to meet it
 
-Status: Proposed (draft), ported from Hexide `docs/guidelines/deterministic-tests.md` at commit 23d8b21 on 12 Dec 2026. The nine example tests below were compiled together as one xUnit v3 test project and run three times, all passing each time: .NET SDK 10.0.404, `net10.0`, C# 14, `Microsoft.Extensions.TimeProvider.Testing` 11.1.0, `xunit.v3` 4.0.4 on Microsoft.Testing.Platform, on macOS. The adapter example starts `/bin/sh` and runs on POSIX only.
+Status: Proposed (draft), ported from Hexide `docs/guidelines/deterministic-tests.md` at commit 23d8b21 on 12 Dec 2026. The baseline for Hexnet examples is .NET 11. The nine example tests below were compiled together as one TUnit test project on .NET 10 and run three times, all nine passing each time: .NET SDK 10.0.404, `net10.0`, C# 14, `TUnit` 1.92.1 on Microsoft.Testing.Platform, `Microsoft.Extensions.TimeProvider.Testing` 11.1.0, on macOS 27.2.1. They have not yet been run on .NET 11. The adapter example starts `/bin/sh` and runs on POSIX only.
 
-Test framework *(proposed)*: the owner has not chosen one. The examples use xUnit v3 (`[Fact]`, `Assert`) and nothing else from it, so they translate to another framework by changing the attribute and the assertions. The scratch project turns off the xUnit analyzer xUnit1051, which asks for `TestContext.Current.CancellationToken` in calls to methods that accept a token.
+Test framework: Hexnet's examples use TUnit; xUnit is acceptable. The examples use only `[Test]` and `Assert.That(...)` from TUnit, so they translate to xUnit by changing the attribute and the assertions. TUnit forces one difference: its assertions are awaited (`await Assert.That(x).IsEqualTo(y)`; an assertion that is not awaited never runs), so every test is `async Task`. TUnit runs tests in parallel by default; the rules below (no shared mutable state, a unique directory per test, the environment as a value) already make that safe, and no test here needs `[NotInParallel]`.
 
 Hexnet is hexagonal architecture (ports and adapters) with onion-style layering, plus four rules: flat layers, data over code, errors as values, one source of truth. This guideline gives the patterns for [default 19](../../README.md) (no flaky tests).
 
@@ -31,12 +31,14 @@ This follows from default 7: effects reach core code as injected values. A test 
 
 Every wait in a test has a deadline, and the deadline only ends a hung test. It is not a measurement:
 
-- It is far above any duration the test expects: one shared value, for example 1800 s.
+- It is far above any duration the test expects: one value per repository, five minutes by default.
 - Reaching it is never a pass/fail decision on a slow host. A test that passes on a fast machine and fails on a loaded one because a bound was tight has a real-time dependency, and the fix is an event, not a larger bound.
 - A failure at the guard reports the state captured so far (output read, signals seen), so a hang can be diagnosed without a rerun.
+- It is a setting, not a compile-time constant: test code reads it from one static property, never a `const` or a literal at the call site. How a run supplies a value other than the default (test run configuration) is open *(proposed)*; whatever the mechanism, the value is declared in the run's configuration and passed in explicitly, never read from an ambient environment variable inside a test.
+- TUnit's own `[Timeout(ms)]` attribute is not used as the hang guard: it bounds the whole test rather than each wait, so a hang there reports no captured state, and its argument is a literal at each use.
 - In .NET the guard is always real: `Task.WaitAsync(HangGuard)` runs on the system clock, also in a test that drives a `FakeTimeProvider`. That costs nothing, because a test that does not hang completes long before it. Hexide's guard is virtual under tokio's paused clock; .NET has no counterpart (see "Time and cancellation in async code").
 
-The constant has one source of truth per repository *(proposed)*: one static field in the repository's test-support code, not redefined per project or test file. Hexide puts it in a shared crate; Hexnet has no shared test package (see "Shared test tools").
+The setting has one source of truth per repository *(proposed)*: one static property in the repository's test-support code, not redefined per project or test file. Hexide puts it in a shared crate; Hexnet has no shared test package (see "Shared test tools").
 
 ```csharp
 namespace Example.Testing;
@@ -44,8 +46,8 @@ namespace Example.Testing;
 /// The one definition of the hang guard in this repository.
 public static class TestSupport
 {
-    /// Ends a hung test. Far above any expected duration; never a pass/fail decision on a slow host.
-    public static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(1800);
+    /// Ends a hung test; never a pass/fail decision on a slow host. A setting, five minutes by default.
+    public static TimeSpan HangGuard { get; } = TimeSpan.FromMinutes(5);
 
     /// Awaits a task with the hang guard as the only deadline; a hang reports what was captured.
     public static async Task<T> Guarded<T>(Task<T> task, object captured)
@@ -70,7 +72,6 @@ Hexide has separate sync and async patterns here. .NET code that waits is async,
 
 ```csharp
 using Microsoft.Extensions.Time.Testing;
-using Xunit;
 using static Example.Testing.TestSupport;
 
 namespace Example.Time;
@@ -88,7 +89,7 @@ public static class Retry
 
 public class RetryTests
 {
-    [Fact]
+    [Test]
     public async Task Waits_the_full_delay()
     {
         var time = new FakeTimeProvider();
@@ -96,18 +97,18 @@ public class RetryTests
         var retry = Retry.RetryAfterAsync(time, TimeSpan.FromHours(1), CancellationToken.None);
         time.Advance(TimeSpan.FromHours(1)); // the test moves the clock; nothing else does
         var end = await retry.WaitAsync(HangGuard);
-        Assert.Equal(TimeSpan.FromHours(1), end - start);
+        await Assert.That(end - start).IsEqualTo(TimeSpan.FromHours(1));
     }
 
-    [Fact]
-    public void A_timer_fires_only_when_its_time_is_reached()
+    [Test]
+    public async Task A_timer_fires_only_when_its_time_is_reached()
     {
         var time = new FakeTimeProvider();
         var delay = Task.Delay(TimeSpan.FromHours(1), time);
         time.Advance(TimeSpan.FromHours(1) - TimeSpan.FromMilliseconds(1));
-        Assert.False(delay.IsCompleted); // Advance runs due timers before it returns
+        await Assert.That(delay.IsCompleted).IsFalse(); // Advance runs due timers before it returns
         time.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.True(delay.IsCompleted);
+        await Assert.That(delay.IsCompleted).IsTrue();
     }
 }
 ```
@@ -128,7 +129,6 @@ A cancel is a signal the waiter awaits, not a flag polled between sleeps: a `Can
 
 ```csharp
 using Microsoft.Extensions.Time.Testing;
-using Xunit;
 using static Example.Testing.TestSupport;
 
 namespace Example.Cancel;
@@ -154,16 +154,16 @@ public static class Backoff
 
 public class HoldOffTests
 {
-    [Fact]
+    [Test]
     public async Task Holds_off_for_the_delay()
     {
         var time = new FakeTimeProvider();
         var holdOff = Backoff.HoldOffAsync(TimeSpan.FromHours(1), time, CancellationToken.None);
         time.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(HoldOff.Elapsed, await holdOff.WaitAsync(HangGuard));
+        await Assert.That(await holdOff.WaitAsync(HangGuard)).IsEqualTo(HoldOff.Elapsed);
     }
 
-    [Fact]
+    [Test]
     public async Task Cancel_ends_the_hold_off()
     {
         var time = new FakeTimeProvider();
@@ -171,7 +171,7 @@ public class HoldOffTests
         var holdOff = Backoff.HoldOffAsync(TimeSpan.FromHours(1), time, cancel.Token);
         cancel.Cancel();
         // The hang guard is the deadline, not a delay; the clock never moves.
-        Assert.Equal(HoldOff.Cancelled, await holdOff.WaitAsync(HangGuard));
+        await Assert.That(await holdOff.WaitAsync(HangGuard)).IsEqualTo(HoldOff.Cancelled);
     }
 }
 ```
@@ -198,7 +198,6 @@ Under default 17 the hook is not an abstraction: it is not an interface or a wra
 
 ```csharp
 using System.Threading.Channels;
-using Xunit;
 using static Example.Testing.TestSupport;
 
 namespace Example.Hook;
@@ -223,16 +222,16 @@ public static class Worker
 
 public class WorkerTests
 {
-    [Fact]
+    [Test]
     public async Task Each_job_is_processed()
     {
         var jobs = Channel.CreateUnbounded<int>();
         var processed = Channel.CreateUnbounded<int>();
         var worker = Worker.RunAsync(jobs.Reader, processed.Writer);
         await jobs.Writer.WriteAsync(7);
-        Assert.Equal(7, await processed.Reader.ReadAsync().AsTask().WaitAsync(HangGuard)); // never spin
+        await Assert.That(await processed.Reader.ReadAsync().AsTask().WaitAsync(HangGuard)).IsEqualTo(7); // never spin
         jobs.Writer.Complete();
-        Assert.Equal(7, await worker.WaitAsync(HangGuard));
+        await Assert.That(await worker.WaitAsync(HangGuard)).IsEqualTo(7);
     }
 }
 ```
@@ -249,11 +248,11 @@ public static class Config
 
 public class ConfigTests
 {
-    [Fact]
-    public void An_empty_value_is_absent()
+    [Test]
+    public async Task An_empty_value_is_absent()
     {
         var environment = new Dictionary<string, string> { ["KEY"] = "" };
-        Assert.Null(Config.ApiKey(environment, "KEY"));
+        await Assert.That(Config.ApiKey(environment, "KEY")).IsNull();
     }
 }
 ```
@@ -278,12 +277,12 @@ public static class Children
 
 public class ChildTests
 {
-    [Fact]
-    public void The_child_sees_only_the_declared_environment()
+    [Test]
+    public async Task The_child_sees_only_the_declared_environment()
     {
         var environment = new Dictionary<string, string> { ["PATH"] = "/usr/bin" };
         var start = Children.Child("tool", environment);
-        Assert.Equal([new KeyValuePair<string, string?>("PATH", "/usr/bin")], start.Environment);
+        await Assert.That(start.Environment).IsEquivalentTo([new KeyValuePair<string, string?>("PATH", "/usr/bin")]);
     }
 }
 ```
@@ -291,15 +290,15 @@ public class ChildTests
 For files, each test creates its own temporary directory and passes the path in. A test never writes to a fixed path, the home directory or the repository.
 
 ```csharp
-[Fact]
-public void Each_test_has_its_own_directory()
+[Test]
+public async Task Each_test_has_its_own_directory()
 {
     var directory = Directory.CreateTempSubdirectory("dt-");
     try
     {
         var path = Path.Combine(directory.FullName, "state.txt");
         File.WriteAllText(path, "one");
-        Assert.Equal("one", File.ReadAllText(path));
+        await Assert.That(File.ReadAllText(path)).IsEqualTo("one");
     }
     finally
     {
@@ -321,12 +320,11 @@ They stay deterministic the same way:
 
 ```csharp
 using System.Diagnostics;
-using Xunit;
 using static Example.Testing.TestSupport;
 
 public class AdapterTests
 {
-    [Fact] // real clock: the handshake is real I/O
+    [Test] // real clock: the handshake is real I/O
     public async Task Child_handshakes_then_stops_on_end_of_file()
     {
         var start = Children.Child("/bin/sh", new Dictionary<string, string>()); // POSIX
@@ -344,12 +342,12 @@ public class AdapterTests
             return line;
         }
 
-        Assert.Equal("ready", await NextLine()); // the handshake, not a sleep
+        await Assert.That(await NextLine()).IsEqualTo("ready"); // the handshake, not a sleep
         child.StandardInput.Close();             // end of file is the stop signal
-        Assert.Equal("bye", await NextLine());
-        Assert.Null(await NextLine());           // end of file
+        await Assert.That(await NextLine()).IsEqualTo("bye");
+        await Assert.That(await NextLine()).IsNull();           // end of file
         await child.WaitForExitAsync().WaitAsync(HangGuard);
-        Assert.Equal(0, child.ExitCode);
+        await Assert.That(child.ExitCode).IsEqualTo(0);
     }
 }
 ```
@@ -360,7 +358,7 @@ Hexide's "Patterns in Python" section is not ported: Hexnet has no Python bindin
 
 - A call to the real clock, a sleep, the environment or the network inside a test or inside core code.
 - A wait, await, join or channel read with no deadline.
-- A short real-time bound over a subprocess or other real work (`WaitForExit(30000)`, a 30 s `WaitAsync`, a 30 s constant): the only real-time bound is the hang guard.
+- A short real-time bound over a subprocess or other real work (`WaitForExit(30000)`, a 30 s `WaitAsync`, a 30 s constant, a `[Timeout]` attribute): the only real-time bound is the hang guard.
 - A loop that yields, sleeps or re-reads state until a short timeout, in place of a signal.
 - A deadline in one clock compared with a reading of another.
 - A `FakeTimeProvider` driving a test while it awaits real I/O.
@@ -381,7 +379,7 @@ One name per thing, the same in every repository, so a gate hit, an exception an
 
 | Thing | Name |
 |---|---|
-| The hang guard | `HangGuard`, a `static readonly TimeSpan`, defined once per repository *(proposed)* |
+| The hang guard | `HangGuard`, a static `TimeSpan` property, defined once per repository *(proposed)* |
 | A project's own test tools for its consumers | the package `<Project>.Testing` *(proposed)* |
 | A preflight gate | `DT-1` to `DT-8` (below); the id never changes and is never reused |
 | An exception to a gate | an entry in `.sc/hexnet/exception.yaml` with `rule: deterministic-tests DT-<n>` |

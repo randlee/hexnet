@@ -16,18 +16,17 @@ The counter and the gate are not built yet. roslyn-lint has no line-budget featu
 
 ## 2. What is counted
 
-Production lines are counted by roslyn-lint once the feature exists. Two things are excluded, and nothing else is a rule:
+Production lines are counted by roslyn-lint once the feature exists. Three things are excluded, and nothing else is a rule:
 
 - **Test code.** In .NET, tests live in separate test projects, so Hexide's inline-test rules do not apply. Test projects are not counted.
 - **Data-only constants files.** A file holding only `const` and `static readonly` fields, listed by path in the configuration's exclusions with its reason. A constants file that gains a method, property, constructor or type declaration other than the one holding the fields loses its exclusion.
+- **Generated source.** Source-generator output and other generated files (for example `*.g.cs`, `*.Designer.cs`) are outside the budget, with an option to opt in to counting them. Hexide has no such rule; this is Hexnet's.
 
 No other path is excluded. Exclusions live only in the roslyn-lint configuration, never in a gate script.
 
-Generated files (source-generator output, `*.g.cs`, `*.Designer.cs`): Hexide excludes only test code and data-only constants files, and says nothing about generated code. *(proposed .NET adaptation, for the owner to approve: generated files are excluded from the count. Until the owner approves, they are counted.)*
-
 ## 3. No games with formatting
 
-- `dotnet format --verify-no-changes` runs in CI. *(proposed: the .NET counterpart of Hexide's `cargo fmt --check`)*
+- A formatting check runs in CI (the .NET formatter, `dotnet format`; the counterpart of Hexide's `cargo fmt --check`).
 - Blank and comment lines are never counted, so moving code into comments or long lines buys nothing; compressing code to fit a budget is a review finding.
 
 ## 4. Check the counter
