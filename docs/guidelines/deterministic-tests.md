@@ -125,7 +125,7 @@ The clock and every wait come from the one injected `TimeProvider`. Code that re
 
 ## Pattern: cancellation as an event
 
-A cancel is a signal the waiter awaits, not a flag polled between sleeps: a `CancellationToken` passed to the wait. The test cancels and then awaits the task; it never sleeps to "give the task time". Under the owner's rule, `OperationCanceledException` is caught at an appropriate layer and converted to a result value ([#4](https://github.com/randlee/hexnet/issues/4)); here that layer is the wait itself.
+A cancel is a signal the waiter awaits, not a flag polled between sleeps: a `CancellationToken` passed to the wait. The test cancels and then awaits the task; it never sleeps to "give the task time". Under the owner's rule, cancellation is returned as a value and not thrown ([#4](https://github.com/randlee/hexnet/issues/4)): the wait below suppresses the `OperationCanceledException` that `Task.Delay` would raise and reads the outcome from the task.
 
 ```csharp
 using Microsoft.Extensions.Time.Testing;
@@ -137,18 +137,12 @@ public enum HoldOff { Elapsed, Cancelled }
 
 public static class Backoff
 {
-    /// Cancellation is an event, and its exception becomes a value here, at the boundary of the wait.
+    /// Cancellation is an event and is returned as a value; nothing is thrown.
     public static async Task<HoldOff> HoldOffAsync(TimeSpan delay, TimeProvider time, CancellationToken cancel)
     {
-        try
-        {
-            await Task.Delay(delay, time, cancel);
-            return HoldOff.Elapsed;
-        }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
-        {
-            return HoldOff.Cancelled;
-        }
+        var wait = Task.Delay(delay, time, cancel);
+        await wait.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return wait.IsCanceled ? HoldOff.Cancelled : HoldOff.Elapsed;
     }
 }
 
