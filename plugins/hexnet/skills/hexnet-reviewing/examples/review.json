@@ -1,0 +1,56 @@
+{
+  "success": true,
+  "data": {
+    "schema": "hexnet-review/2",
+    "repo": "example/repo",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "scope": [
+      "src/Example.Hook"
+    ],
+    "context_read": [
+      ".sc/hexnet/context.md",
+      ".sc/hexnet/exception.yaml"
+    ],
+    "findings": [
+      {
+        "id": "F1",
+        "kind": "simplification",
+        "rule": "default 13",
+        "file": "src/Example.Hook/Walk.cs",
+        "line": 12,
+        "evidence": "if (seen.Contains(id)) { return new Refused.Cycle(id); }",
+        "why": "The issue tracker refuses a cycle edge when it is written, so this guard can never fire.",
+        "fix": "Delete the cycle guard and its error id.",
+        "exceptions_considered": [],
+        "confidence": "high",
+        "lines_saved": 0
+      },
+      {
+        "id": "F2",
+        "kind": "violation",
+        "rule": "default 7",
+        "file": "src/Example.Hook/Clock.cs",
+        "line": 30,
+        "evidence": "var now = DateTime.UtcNow;",
+        "why": "Core code reads the real clock instead of an injected one.",
+        "fix": "Take the clock as a parameter from the composition root.",
+        "exceptions_considered": [
+          "X2"
+        ],
+        "confidence": "medium",
+        "lines_saved": 0
+      }
+    ],
+    "exceptions_applied": [
+      {
+        "id": "X1",
+        "suppressed": "delete src/Example.Db: unreferenced in this repository"
+      }
+    ],
+    "not_checked": [
+      "consumer repository example/app: no checkout given"
+    ],
+    "size": []
+  },
+  "error": null
+}

@@ -1,0 +1,13 @@
+{
+  "name": "hexnet",
+  "owner": {
+    "name": "randlee"
+  },
+  "plugins": [
+    {
+      "name": "hexnet",
+      "source": "./plugins/hexnet",
+      "version": "0.1.0"
+    }
+  ]
+}
